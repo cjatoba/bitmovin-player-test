@@ -121,6 +121,59 @@ class LogManager {
         }
     }
 
+    stringify(value) {
+        if (value === undefined) return 'undefined';
+        if (value === null) return 'null';
+        if (typeof value === 'string') return value;
+        if (typeof value !== 'object' && typeof value !== 'function') return String(value);
+
+        if (value instanceof Error) {
+            const extra = Object.keys(value).length ? ` ${this.safeJson(value)}` : '';
+            return `${value.name}: ${value.message}${extra}`;
+        }
+
+        if (typeof Event !== 'undefined' && value instanceof Event) {
+            return `[Event ${value.type}]`;
+        }
+
+        if (typeof Element !== 'undefined' && value instanceof Element) {
+            return `<${value.tagName.toLowerCase()}${value.id ? ` id="${value.id}"` : ''}>`;
+        }
+
+        return this.safeJson(value);
+    }
+
+    safeJson(value) {
+        const seen = new WeakSet();
+        try {
+            const json = JSON.stringify(value, (key, val) => {
+                if (val instanceof Error) {
+                    return { name: val.name, message: val.message, ...val };
+                }
+                if (typeof val === 'object' && val !== null) {
+                    if (seen.has(val)) return '[Circular]';
+                    seen.add(val);
+                    if (ArrayBuffer.isView(val) || val instanceof ArrayBuffer) {
+                        return `[${val.constructor.name} ${val.byteLength} bytes]`;
+                    }
+                    if (typeof Blob !== 'undefined' && val instanceof Blob) {
+                        return `[Blob ${val.size} bytes]`;
+                    }
+                }
+                if (typeof val === 'function') return `[Function ${val.name || 'anonymous'}]`;
+                if (typeof val === 'bigint') return val.toString();
+                return val;
+            });
+            return json === undefined ? String(value) : json;
+        } catch (e) {
+            return Object.prototype.toString.call(value);
+        }
+    }
+
+    formatArgs(args) {
+        return args.map(arg => this.stringify(arg)).join(' ');
+    }
+
     escapeHtml(text) {
         const div = document.createElement('div');
         div.textContent = text;
@@ -164,27 +217,27 @@ class LogManager {
         // Override console methods
         console.log = (...args) => {
             originalConsole.log.apply(console, args);
-            this.addLog('info', args.join(' '));
+            this.addLog('info', this.formatArgs(args));
         };
 
         console.info = (...args) => {
             originalConsole.info.apply(console, args);
-            this.addLog('info', args.join(' '));
+            this.addLog('info', this.formatArgs(args));
         };
 
         console.warn = (...args) => {
             originalConsole.warn.apply(console, args);
-            this.addLog('warn', args.join(' '));
+            this.addLog('warn', this.formatArgs(args));
         };
 
         console.error = (...args) => {
             originalConsole.error.apply(console, args);
-            this.addLog('error', args.join(' '));
+            this.addLog('error', this.formatArgs(args));
         };
 
         console.debug = (...args) => {
             originalConsole.debug.apply(console, args);
-            this.addLog('debug', args.join(' '));
+            this.addLog('debug', this.formatArgs(args));
         };
     }
 
@@ -193,13 +246,15 @@ class LogManager {
         const originalFetch = window.fetch;
         window.fetch = async (...args) => {
             const [url, options = {}] = args;
-            const method = options.method || 'GET';
+            const method = options.method || (url && url.method) || 'GET';
             
             let urlString;
             if (typeof url === 'string') {
                 urlString = url;
             } else if (url instanceof URL) {
                 urlString = url.href;
+            } else if (url && typeof url.url === 'string') {
+                urlString = url.url;
             } else {
                 urlString = 'unknown';
             }
@@ -255,13 +310,26 @@ class LogManager {
     }
 
     logPlayerEvent(eventType, eventData = {}) {
-        const message = `Player Event: ${eventType} ${JSON.stringify(eventData)}`;
+        const hasData = eventData && Object.keys(eventData).length > 0;
+        const message = `Player Event: ${eventType}${hasData ? ` ${this.safeJson(eventData)}` : ''}`;
         this.addLog('info', message);
     }
 
     logPlayerError(error) {
-        const message = `Player Error: ${error.message || error}`;
-        this.addLog('error', message);
+        let message;
+        if (error && typeof error === 'object') {
+            const parts = [];
+            if (error.code !== undefined) parts.push(`Code: ${error.code}`);
+            if (error.name) parts.push(error.name);
+            if (error.message) parts.push(error.message);
+            if (error.data !== undefined && error.data !== null) {
+                parts.push(`Data: ${this.stringify(error.data)}`);
+            }
+            message = parts.length ? parts.join(' - ') : this.stringify(error);
+        } else {
+            message = this.stringify(error);
+        }
+        this.addLog('error', `Player Error: ${message}`);
     }
 
     logPlayerState(state) {
