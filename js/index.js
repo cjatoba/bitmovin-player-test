@@ -2,6 +2,21 @@ import { showSupportedDRMs } from "./scripts/drm.js";
 import { updateUrlWithParams } from "./scripts/url.js";
 import { loadMedia } from "./scripts/player.js";
 import { initializeLogs } from "./scripts/logs.js";
+import {
+  getRequestedVersion,
+  setupVersionSelector,
+  loadPlayerScript,
+  showLoadedVersion,
+  showVersionError,
+  resolveVersion,
+  VERSION_PARAM
+} from "./scripts/version.js";
+
+const FIELD_IDS = [
+  'bitmovin-key', 'dash-url', 'hls-url',
+  'widevine-la-url', 'playready-la-url',
+  'fairplay-la-url', 'fairplay-cert-url'
+];
 
 // Wait for DOM and Bitmovin to be ready
 document.addEventListener('DOMContentLoaded', async () => {
@@ -11,25 +26,43 @@ document.addEventListener('DOMContentLoaded', async () => {
   const logManager = initializeLogs();
   console.log('Logs initialized');
 
-  // Wait for Bitmovin player to be available
-  let attempts = 0;
-  const maxAttempts = 50; // 5 seconds max
-  
-  console.log('Waiting for Bitmovin player...');
-  while (!window.bitmovin && attempts < maxAttempts) {
-    await new Promise(resolve => setTimeout(resolve, 100));
-    attempts++;
-  }
-  
-  if (!window.bitmovin) {
-    console.error('Bitmovin player failed to load');
+  // Player version: list available versions and load the chosen one
+  const requestedVersion = getRequestedVersion();
+  console.log(`Requested Bitmovin Player version: ${requestedVersion}`);
+
+  const versionListPromise = setupVersionSelector(requestedVersion, (params) => {
+    // Keep the values typed in the form when the page reloads
+    FIELD_IDS.forEach(id => {
+      const value = document.getElementById(id).value;
+      if (value) params.set(id, value);
+      else params.delete(id);
+    });
+  });
+
+  // Resolve "latest" / "8" to the exact version from the list (avoids stale CDN cache).
+  // If the list could not be fetched, the CDN resolves the range itself ("@8", "@latest").
+  const versionToLoad = resolveVersion(requestedVersion, (await versionListPromise) || {});
+
+  try {
+    const src = await loadPlayerScript(versionToLoad);
+    console.log(`Bitmovin Player script loaded from ${src}`);
+  } catch (error) {
+    console.error('Bitmovin player failed to load:', error);
+    showVersionError(`Failed to load version "${requestedVersion}".`);
     const drmElement = document.getElementById('drmElement');
     if (drmElement) {
       drmElement.textContent = 'Error: Bitmovin player failed to load';
     }
     return;
   }
-  
+
+  if (!window.bitmovin) {
+    console.error('Bitmovin player failed to load');
+    showVersionError(`Failed to load version "${requestedVersion}".`);
+    return;
+  }
+
+  showLoadedVersion(requestedVersion, versionToLoad);
   console.log('Bitmovin player loaded successfully');
 
   // Initialize DRM detection
@@ -50,6 +83,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const fairplayCertUrl = document.getElementById("fairplay-cert-url").value;
 
     updateUrlWithParams({
+      [VERSION_PARAM]: document.getElementById('player-version').value,
       'bitmovin-key': bitmovinKey,
       'dash-url': dashUrl,
       'hls-url': hlsUrl,

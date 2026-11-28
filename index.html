@@ -11,7 +11,6 @@
         <link rel="icon" type="image/png" href="favicon.ico">
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
 
-        <script type="text/javascript" src="https://cdn.jsdelivr.net/npm/bitmovin-player@8/bitmovinplayer.js"></script>
         <script type="module" src="js/index.js"></script>
     </head>
     <body>
@@ -25,6 +24,14 @@
             </section>
 
             <section class="details">
+                <div class="field field-version">
+                    <label for="player-version">Player Version:</label>
+                    <select id="player-version">
+                        <option value="8">Latest 8.x (checking...)</option>
+                    </select>
+                    <small id="player-version-info" class="field-hint">Loading player...</small>
+                </div>
+
                 <div class="field">
                     <label for="bitmovin-key">Bitmovin Key:</label>
                     <input type="text" id="bitmovin-key" autocomplete="off" spellcheck="false">
