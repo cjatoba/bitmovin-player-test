@@ -307,15 +307,9 @@ button {
     margin: 0;
 }
 
-.site-footer a {
-    color: #4a9eff;
+.site-footer strong {
+    color: #b0b0b0;
     font-weight: 500;
-    text-decoration: none;
-}
-
-.site-footer a:hover,
-.site-footer a:focus-visible {
-    text-decoration: underline;
 }
 
 /* ==========================================================================
