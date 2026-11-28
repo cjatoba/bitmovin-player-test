@@ -8,7 +8,7 @@ import {
   loadPlayerScript,
   showLoadedVersion,
   showVersionError,
-  LATEST,
+  resolveVersion,
   VERSION_PARAM
 } from "./scripts/version.js";
 
@@ -30,7 +30,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   const requestedVersion = getRequestedVersion();
   console.log(`Requested Bitmovin Player version: ${requestedVersion}`);
 
-  const latestPromise = setupVersionSelector(requestedVersion, (params) => {
+  const versionListPromise = setupVersionSelector(requestedVersion, (params) => {
     // Keep the values typed in the form when the page reloads
     FIELD_IDS.forEach(id => {
       const value = document.getElementById(id).value;
@@ -39,11 +39,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
   });
 
-  // For "latest", load the exact version found in the list (avoids stale CDN cache).
-  // If the list could not be fetched, fall back to the "@latest" tag.
-  const versionToLoad = requestedVersion === LATEST
-    ? (await latestPromise) || LATEST
-    : requestedVersion;
+  // Resolve "latest" / "8" to the exact version from the list (avoids stale CDN cache).
+  // If the list could not be fetched, the CDN resolves the range itself ("@8", "@latest").
+  const versionToLoad = resolveVersion(requestedVersion, (await versionListPromise) || {});
 
   try {
     const src = await loadPlayerScript(versionToLoad);

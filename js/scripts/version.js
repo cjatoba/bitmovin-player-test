@@ -8,15 +8,34 @@ export const LATEST = 'latest';
 export const VERSION_PARAM = 'player-version';
 
 /**
- * Lê a versão escolhida na URL (?player-version=...). Padrão: "latest".
+ * Versão usada quando a URL não informa nenhuma.
+ * Antes do seletor existir o app carregava sempre "bitmovin-player@8"
+ * (a 8.x mais recente). Manter o mesmo padrão garante que links antigos
+ * continuem iguais e não passem para uma nova versão principal (ex.: 9.x)
+ * automaticamente.
+ */
+export const DEFAULT_VERSION = '8';
+
+/**
+ * Menor versão principal compatível com o código do app, que usa a API da v8
+ * (new bitmovin.player.Player). Versões 5–7 têm outra API e não são listadas.
+ * Versões principais futuras (9+) aparecem na lista para poderem ser testadas.
+ */
+export const MIN_SUPPORTED_MAJOR = 8;
+
+/**
+ * Lê a versão escolhida na URL (?player-version=...).
+ * Aceita "latest", uma versão principal ("8"), principal.secundária ("8.286")
+ * ou uma versão exata ("8.286.0"). Sem parâmetro: DEFAULT_VERSION.
  */
 export function getRequestedVersion() {
   const params = new URLSearchParams(window.location.search);
   const value = (params.get(VERSION_PARAM) || '').trim();
-  if (!value || value === LATEST) return LATEST;
+  if (!value) return DEFAULT_VERSION;
+  if (value === LATEST) return LATEST;
   if (!isValidVersion(value)) {
-    console.warn(`Invalid player version "${value}" in URL, using latest.`);
-    return LATEST;
+    console.warn(`Invalid player version "${value}" in URL, using default (${DEFAULT_VERSION}).`);
+    return DEFAULT_VERSION;
   }
   return value;
 }
@@ -73,14 +92,38 @@ export async function fetchAvailableVersions() {
     versions = Object.keys(data?.versions || {});
   }
 
-  const stable = [...new Set(versions.filter(isStable))].sort(compareVersionsDesc);
+  const stable = [...new Set(versions.filter(isStable))]
+    .filter(v => Number(v.split('.')[0]) >= MIN_SUPPORTED_MAJOR)
+    .sort(compareVersionsDesc);
   if (!latest && stable.length) latest = stable[0];
 
   return { latest, versions: stable };
 }
 
+function isRange(version) {
+  return /^\d+(\.\d+)?$/.test(version);
+}
+
+function rangeLabel(version) {
+  return `Latest ${version}.x`;
+}
+
 /**
- * Carrega o script do player para a versão informada (exata ou "latest").
+ * Converte o que foi pedido (latest, "8", "8.286" ou exata) na versão exata
+ * a carregar, usando a lista de versões. Sem lista, devolve o próprio valor,
+ * que o jsDelivr também sabe resolver (ex.: "@8", "@latest").
+ */
+export function resolveVersion(requested, { latest, versions } = {}) {
+  if (requested === LATEST) return latest || LATEST;
+  if (isRange(requested) && versions?.length) {
+    const match = versions.find(v => v === requested || v.startsWith(`${requested}.`));
+    return match || requested;
+  }
+  return requested;
+}
+
+/**
+ * Carrega o script do player para a versão informada (exata, faixa como "8", ou "latest").
  */
 export function loadPlayerScript(version) {
   const specifier = version && version !== LATEST ? version : LATEST;
@@ -124,7 +167,8 @@ export async function setupVersionSelector(requestedVersion, onBeforeReload) {
   select.appendChild(latestOption);
 
   if (requestedVersion !== LATEST) {
-    select.appendChild(new Option(requestedVersion, requestedVersion));
+    const label = isRange(requestedVersion) ? `${rangeLabel(requestedVersion)} (checking...)` : requestedVersion;
+    select.appendChild(new Option(label, requestedVersion));
   }
   select.value = requestedVersion;
 
@@ -154,19 +198,29 @@ export async function setupVersionSelector(requestedVersion, onBeforeReload) {
     groups.forEach((list, major) => {
       const group = document.createElement('optgroup');
       group.label = `Version ${major}`;
+      // Primeira opção do grupo: sempre a mais recente dessa versão principal
+      group.appendChild(new Option(`${rangeLabel(major)} (${list[0]})`, major));
       list.forEach(v => group.appendChild(new Option(v, v)));
       select.appendChild(group);
     });
 
-    if (requestedVersion !== LATEST && !versions.includes(requestedVersion)) {
-      select.appendChild(new Option(`${requestedVersion} (not found)`, requestedVersion));
+    const known = new Set([LATEST, ...groups.keys(), ...versions]);
+    if (!known.has(requestedVersion)) {
+      const resolved = resolveVersion(requestedVersion, { latest, versions });
+      const label = resolved !== requestedVersion
+        ? `${rangeLabel(requestedVersion)} (${resolved})`
+        : `${requestedVersion} (not in list)`;
+      select.appendChild(new Option(label, requestedVersion));
     }
     select.value = requestedVersion;
 
     console.log(`Bitmovin Player versions available: ${versions.length} (latest: ${latest || 'unknown'})`);
-    return latest;
+    return { latest, versions };
   } catch (error) {
     latestOption.text = 'Latest';
+    if (isRange(requestedVersion)) {
+      select.options[1].text = rangeLabel(requestedVersion);
+    }
     console.error('Could not fetch Bitmovin Player versions:', error);
     setVersionInfo('Could not fetch the version list.', 'error');
     return null;
@@ -175,11 +229,14 @@ export async function setupVersionSelector(requestedVersion, onBeforeReload) {
 
 export function showLoadedVersion(requestedVersion, loadedSpecifier) {
   const loaded = getLoadedPlayerVersion() || loadedSpecifier || requestedVersion;
-  if (loaded === LATEST) {
-    setVersionInfo('Loaded: latest (exact version unknown)', 'ok');
+  if (loaded === LATEST || isRange(loaded)) {
+    const what = loaded === LATEST ? 'latest' : rangeLabel(loaded);
+    setVersionInfo(`Loaded: ${what} (exact version unknown)`, 'ok');
     return;
   }
-  const suffix = requestedVersion === LATEST ? ' (latest)' : '';
+  let suffix = '';
+  if (requestedVersion === LATEST) suffix = ' (latest)';
+  else if (isRange(requestedVersion)) suffix = ` (${rangeLabel(requestedVersion)})`;
   setVersionInfo(`Loaded: ${loaded}${suffix}`, 'ok');
 }
 
